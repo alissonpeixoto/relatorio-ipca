@@ -1,0 +1,231 @@
+---
+title: "Relatório Mensal do IPCA"
+lang: pt-BR
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-title: "Sumário"
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Ver código"
+    fig-width: 9
+    fig-height: 5
+    fig-dpi: 150
+    embed-resources: true
+execute:
+  freeze: auto
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+source("R/coleta.R")
+source("R/tratamento.R")
+source("R/graficos.R")
+
+# ── Coleta ──────────────────────────────────────────────────────────────────
+df_ipca_raw <- coletar_ipca_mensal()
+df_meta_raw <- coletar_meta_inflacao()
+df_grupos   <- coletar_ipca_grupos()
+
+# ── Tratamento ───────────────────────────────────────────────────────────────
+df_ipca     <- df_ipca_raw |>
+  calcular_acumulado_12m() |>
+  calcular_acumulado_ano()
+
+df_meta_m   <- preparar_meta_mensal(df_ipca, df_meta_raw)
+df_saz      <- preparar_sazonal(df_ipca)
+lst_contrib <- preparar_contribuicoes(df_grupos, df_ipca)
+
+# ── Valores de referência para inline code ───────────────────────────────────
+meses_pt <- c("janeiro", "fevereiro", "março", "abril", "maio", "junho",
+              "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+
+ref_data    <- max(df_ipca$data)
+ref_mes     <- meses_pt[lubridate::month(ref_data)]
+ref_ano     <- lubridate::year(ref_data)
+ref_mes_ano <- paste0(ref_mes, " de ", ref_ano)
+
+fmt2 <- function(x) formatC(x, format = "f", digits = 2, decimal.mark = ",")
+fmt1 <- function(x) formatC(x, format = "f", digits = 1, decimal.mark = ",")
+
+ultimo_mm   <- df_ipca |> dplyr::slice_max(data, n = 1) |> dplyr::pull(ipca_mm)
+penult_mm   <- df_ipca |> dplyr::arrange(data) |> dplyr::slice_tail(n = 2) |>
+               dplyr::slice_head(n = 1) |> dplyr::pull(ipca_mm)
+
+ultimo_12m  <- df_ipca |> dplyr::filter(!is.na(acumulado_12m)) |>
+               dplyr::slice_max(data, n = 1) |> dplyr::pull(acumulado_12m)
+ultimo_ano  <- df_ipca |> dplyr::slice_max(data, n = 1) |>
+               dplyr::pull(acumulado_ano)
+
+meta_atual  <- df_meta_m |> dplyr::slice_max(data, n = 1) |> dplyr::pull(meta)
+dist_meta   <- ultimo_12m - meta_atual
+dir_meta    <- if (dist_meta > 0) "acima" else "abaixo"
+
+contrib_top <- lst_contrib$mes_atual |>
+  dplyr::arrange(dplyr::desc(contribuicao)) |>
+  dplyr::slice(1)
+contrib_bot <- lst_contrib$mes_atual |>
+  dplyr::arrange(contribuicao) |>
+  dplyr::slice(1)
+```
+
+## Introdução
+
+O Índice de Preços ao Consumidor Amplo (IPCA), calculado pelo IBGE, é o
+indicador oficial da inflação no Brasil e serve como referência para o sistema
+de metas de inflação conduzido pelo Banco Central. O índice acompanha a variação
+de preços de um conjunto de produtos e serviços consumidos pelas famílias com
+renda entre 1 e 40 salários mínimos nas principais regiões metropolitanas do
+país, cobrindo nove grandes grupos de despesa — de alimentação e bebidas a
+comunicação.
+
+Este relatório apresenta a leitura de **`r ref_mes_ano`**, com foco nos
+movimentos de curto prazo, na comparação com a meta de inflação e na
+contribuição de cada grupo de despesa para o resultado do mês. Os dados são
+obtidos diretamente das séries do Banco Central (via `rbcb`) e do SIDRA/IBGE
+(via `sidrar`), garantindo reprodutibilidade e atualização automática a cada
+renderização.
+
+---
+
+## Panorama Mensal
+
+```{r}
+#| label: fig-mensal
+#| fig-cap: "Variação percentual mensal do IPCA nos últimos 24 meses."
+
+grafico_ipca_mensal(df_ipca)
+```
+
+Em `r ref_mes_ano`, o IPCA registrou variação de **`r fmt2(ultimo_mm)`%**,
+`r if (ultimo_mm > penult_mm) "acima" else "abaixo"` do resultado de
+`r fmt2(penult_mm)`% verificado no mês anterior. No acumulado do ano de
+`r ref_ano`, o índice acumula alta de **`r fmt2(ultimo_ano)`%**, trajetória que
+será detalhada nas seções seguintes.
+
+O gráfico acima abrange os últimos 24 meses e permite identificar a tendência
+recente da inflação mensal. Leituras consecutivas positivas sinalizam pressão
+difusa de preços; eventuais leituras negativas — representadas em âmbar —
+costumam refletir deflação sazonal em grupos específicos, como alimentação no
+domicílio ou passagens aéreas, e não indicam necessariamente deflação
+generalizada.
+
+A interpretação do resultado mensal ganha mais substância quando cotejada ao
+acumulado em doze meses e à meta de inflação vigente, exercício desenvolvido
+na próxima seção.
+
+---
+
+## Acumulado em 12 Meses
+
+```{r}
+#| label: fig-12m
+#| fig-cap: "IPCA acumulado em 12 meses e meta de inflação com banda de tolerância de ±1,5 p.p."
+
+grafico_ipca_12m(df_ipca, df_meta_m)
+```
+
+O IPCA acumulado em doze meses encerrou `r ref_mes_ano` em
+**`r fmt2(ultimo_12m)`%**, `r fmt2(abs(dist_meta))` p.p.
+`r dir_meta` da meta central de `r fmt1(meta_atual)`% estabelecida pelo
+Conselho Monetário Nacional para `r ref_ano`. A banda de tolerância delimitada
+pela faixa verde cobre o intervalo de `r fmt1(meta_atual - 1.5)`% a
+`r fmt1(meta_atual + 1.5)`%; leituras dentro dessa faixa são consideradas
+compatíveis com o cumprimento do objetivo.
+
+A linha tracejada acompanha a evolução histórica da meta, que foi reduzida
+progressivamente ao longo dos últimos anos, e a banda sombreada traduz
+visualmente o espaço de tolerância formal. A convergência — ou divergência —
+da inflação efetiva em relação à meta é um dos sinais mais monitorados pelo
+mercado financeiro para antecipar a direção da política monetária.
+
+Além da comparação com a meta, importa observar a *velocidade* de mudança do
+acumulado: quando a inclinação da série mensal é maior que a inclinação da
+linha da meta, a pressão inflacionária está se intensificando e pode exigir
+resposta adicional de política monetária.
+
+---
+
+## Sazonalidade
+
+```{r}
+#| label: fig-sazonal
+#| fig-cap: "Padrão sazonal do IPCA: variação mensal por ano. Ano corrente destacado."
+
+grafico_sazonal(df_saz)
+```
+
+O gráfico de sazonalidade sobrepõe a trajetória mensal de cada ano desde 2015,
+revelando padrões persistentes no calendário inflacionário brasileiro. Meses
+de início do ano — especialmente janeiro a março — costumam concentrar reajustes
+de educação, planos de saúde e tarifas públicas, pressionando o índice para
+cima. O segundo semestre, por sua vez, tende a apresentar leituras mais
+comportadas, com frequentes deflações em agosto e setembro impulsionadas pela
+sazonalidade de alimentos *in natura*.
+
+A linha em azul representa `r ref_ano` e permite verificar em que medida o
+comportamento atual se afasta ou confirma o padrão histórico. Desvios
+expressivos em relação aos anos anteriores — seja para cima ou para baixo —
+merecem investigação no nível dos grupos de despesa para identificar se
+refletem choques específicos (energia elétrica, combustíveis, proteínas
+animais) ou uma mudança estrutural mais ampla.
+
+A sobreposição de anos com intensidade decrescente de cinza facilita a
+distinção visual sem sobrecarregar o gráfico: anos mais distantes aparecem
+em tom mais claro; à medida que se aproximam do ano atual, a cor escurece,
+criando uma hierarquia temporal intuitiva.
+
+---
+
+## Contribuições dos Grupos
+
+```{r}
+#| label: fig-contrib
+#| fig-cap: "Contribuição de cada grupo ao IPCA de <código de mês de referência>."
+
+grafico_contribuicoes(lst_contrib$mes_atual)
+```
+
+Em `r ref_mes_ano`, o grupo **`r contrib_top$grupo`** foi o maior responsável
+pela alta do índice, com contribuição de **`r fmt2(contrib_top$contribuicao)` p.p.**
+ao resultado cheio de `r fmt2(ultimo_mm)`%. A contribuição de cada grupo é
+calculada como o produto entre a variação de preços daquele grupo e o seu
+peso na cesta de consumo, dividido por cem — o que significa que um grupo
+com alta expressiva, mas peso reduzido, pode ter impacto marginal menor do que
+um grupo com variação moderada e peso elevado.
+
+`r if (contrib_bot$contribuicao < 0) paste0("No sentido oposto, o grupo **", contrib_bot$grupo, "** exerceu pressão deflacionária de ", fmt2(abs(contrib_bot$contribuicao)), " p.p., amenizando parcialmente a alta dos demais grupos.") else paste0("Todos os nove grupos apresentaram contribuição positiva no mês, configurando pressão de preços disseminada pela cesta de consumo.")`
+
+A decomposição por grupos é essencial para distinguir inflações de natureza
+diferente: uma pressão concentrada em alimentação e transportes tende a ser
+mais volátil e reversível; já altas em habitação e serviços pessoais costumam
+ter maior inércia e respondem menos rapidamente à política monetária. O
+acompanhamento da composição mês a mês permite calibrar com mais precisão as
+expectativas para os próximos resultados.
+
+---
+
+## Encerramento
+
+O IPCA de **`r ref_mes_ano`** fechou em `r fmt2(ultimo_mm)`% no mês e
+`r fmt2(ultimo_12m)`% em doze meses, `r fmt2(abs(dist_meta))` p.p.
+`r dir_meta` do centro da meta de `r ref_ano` (`r fmt1(meta_atual)`%). O grupo
+`r contrib_top$grupo` liderou as contribuições positivas ao resultado do mês.
+
+A análise sazonal e de contribuições presentada nas seções anteriores indica
+os vetores que devem balizar o monitoramento nas próximas divulgações. Este
+relatório será atualizado automaticamente a cada novo dado disponível; basta
+renderizar novamente o arquivo `.qmd` para incorporar as leituras mais recentes
+sem qualquer ajuste manual no código.
+
+```{r}
+#| label: sessao
+#| code-fold: true
+#| code-summary: "Informações da sessão"
+sessioninfo::session_info()
+```
